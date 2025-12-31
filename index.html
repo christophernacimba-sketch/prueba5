@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Sistema de Control y Monitoreo</title>
+
+<style>
+body {
+  margin:0;
+  background:#2b2f33;
+  color:#eaeaea;
+  font-family:Arial, Helvetica, sans-serif;
+}
+
+header {
+  background:#1f2327;
+  padding:20px;
+  text-align:center;
+  border-bottom:3px solid #00cfff;
+}
+
+header h1 {
+  margin:0;
+  color:#00cfff;
+}
+
+header h2 {
+  margin:5px 0;
+  font-size:16px;
+  font-weight:normal;
+}
+
+header p {
+  margin:5px 0;
+  font-size:14px;
+  color:#bbb;
+}
+
+.container {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  padding:20px;
+}
+
+button {
+  padding:10px 25px;
+  font-size:15px;
+  border:none;
+  border-radius:4px;
+  cursor:pointer;
+  background:#00cfff;
+  color:#000;
+}
+
+button:hover {
+  opacity:0.8;
+}
+
+.status {
+  margin-top:10px;
+  font-weight:bold;
+}
+
+.grid {
+  display:flex;
+  gap:25px;
+  margin-top:25px;
+  flex-wrap:wrap;
+  justify-content:center;
+}
+
+.box {
+  background:#1f2327;
+  border:1px solid #3a3f44;
+  border-radius:8px;
+  padding:15px;
+}
+
+.box.horizontal {
+  display:flex;
+  align-items:center;
+  gap:20px;
+  width:560px;
+}
+
+.info h3 {
+  margin:0;
+  color:#00cfff;
+}
+
+.value {
+  font-size:26px;
+  font-weight:bold;
+  margin:8px 0;
+}
+
+canvas {
+  background:#000;
+  border:1px solid #00cfff;
+}
+
+.led {
+  width:18px;
+  height:18px;
+  border-radius:50%;
+  background:#555;
+  margin:10px auto;
+}
+
+.green { background:#00ff6a; }
+.red { background:#ff4b4b; }
+.yellow { background:#ffcc00; }
+.blue { background:#00aaff; }
+
+ul {
+  list-style:none;
+  padding-left:0;
+  font-size:14px;
+}
+
+.control-box {
+  width:260px;
+  text-align:center;
+}
+
+footer {
+  margin-top:30px;
+  font-size:13px;
+  color:#aaa;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>SISTEMA DE CONTROL Y MONITOREO</h1>
+  <h2>Automatización e Instrumentación</h2>
+  <p><b>SISTEMA DE PREDICCIÓN DE FALLOS INDUSTRIALES</b></p>
+  <p>Autores: William Pallo – Christopher Nacimba</p>
+</header>
+
+<div class="container">
+
+  <button onclick="connect()">Conectar Bluetooth</button>
+  <div id="status" class="status">Estado: Desconectado</div>
+
+  <!-- GESTOS -->
+  <div class="grid">
+
+    <div class="box horizontal">
+      <div class="info">
+        <h3>Gestos 1 – Bobinado</h3>
+        <div class="value" id="g1">0.0000</div>
+        <p>Máx: <span id="g1max">0.0000</span></p>
+      </div>
+      <canvas id="scope1" width="240" height="80"></canvas>
+    </div>
+
+    <div class="box horizontal">
+      <div class="info">
+        <h3>Gestos 2 – Rodamiento</h3>
+        <div class="value" id="g2">0.0000</div>
+        <p>Máx: <span id="g2max">0.0000</span></p>
+      </div>
+      <canvas id="scope2" width="240" height="80"></canvas>
+    </div>
+
+  </div>
+
+  <!-- CONTROLES -->
+  <div class="grid">
+
+    <div class="box control-box">
+      <h3>CONTROL MOTOR</h3>
+      <button onclick="rearme()">REARME</button>
+      <div id="motorLed" class="led"></div>
+      <p id="motorTxt">Motor: OFF</p>
+    </div>
+
+    <div class="box control-box">
+      <h3>SISTEMA DE LUBRICACIÓN</h3>
+      <button onclick="lubOn()">LUBRICAR</button><br><br>
+      <button onclick="lubOff()">DETENER</button>
+      <div id="lubLed" class="led"></div>
+      <p id="lubTxt">Lubricador: OFF</p>
+    </div>
+
+    <div class="box control-box">
+      <h3>Histórico de Fallas</h3>
+      <ul id="historial"></ul>
+    </div>
+
+  </div>
+
+</div>
+
+<footer align="center">
+  Edge Impulse – ESP32 – BLE – GitHub Pages
+</footer>
+
+<script>
+let characteristic, rxCharacteristic;
+let g1max=0, g2max=0;
+let hist=[];
+let buf1=[], buf2=[];
+const maxPoints=60;
+
+async function connect(){
+  const device = await navigator.bluetooth.requestDevice({
+    filters:[{name:"ESP32_GESTOS"}],
+    optionalServices:["6e400001-b5a3-f393-e0a9-e50e24dcca9e"]
+  });
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService("6e400001-b5a3-f393-e0a9-e50e24dcca9e");
+
+  characteristic = await service.getCharacteristic("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+  rxCharacteristic = await service.getCharacteristic("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
+
+  characteristic.startNotifications();
+  characteristic.addEventListener("characteristicvaluechanged",handleData);
+  document.getElementById("status").innerText="Estado: Conectado";
+}
+
+function handleData(e){
+  const t = new TextDecoder().decode(e.target.value).split(",");
+  let g1=parseFloat(t[0].split(":")[1]);
+  let g2=parseFloat(t[1].split(":")[1]);
+  let motor=t[2].split(":")[1];
+  let falla=t[3].split(":")[1];
+
+  document.getElementById("g1").innerText=g1.toFixed(4);
+  document.getElementById("g2").innerText=g2.toFixed(4);
+
+  if(g1>g1max){g1max=g1; g1maxEl.textContent=g1.toFixed(4);}
+  if(g2>g2max){g2max=g2; g2maxEl.textContent=g2.toFixed(4);}
+
+  updateScope(buf1,g1,"scope1","#00cfff");
+  updateScope(buf2,g2,"scope2","#00ff6a");
+
+  const mLed=document.getElementById("motorLed");
+  const mTxt=document.getElementById("motorTxt");
+
+  mLed.className="led";
+  if(motor==="ON"){
+    mLed.classList.add("green");
+    mTxt.innerText="Motor: ON";
+  }else{
+    if(falla==="BOBINADO"){ mLed.classList.add("red"); addHist("Bobinado"); mTxt.innerText="Falla: Bobinado";}
+    if(falla==="RODAMIENTO"){ mLed.classList.add("yellow"); addHist("Rodamiento"); mTxt.innerText="Falla: Rodamiento";}
+  }
+}
+
+function updateScope(buf,val,id,color){
+  buf.push(val); if(buf.length>maxPoints)buf.shift();
+  const c=document.getElementById(id),ctx=c.getContext("2d");
+  ctx.clearRect(0,0,c.width,c.height);
+  ctx.strokeStyle=color; ctx.beginPath();
+  buf.forEach((v,i)=>{
+    let x=i*(c.width/maxPoints);
+    let y=c.height-(v*c.height);
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+  });
+  ctx.stroke();
+}
+
+function addHist(t){
+  let h=new Date().toLocaleTimeString()+" → "+t;
+  if(hist[0]!==h){
+    hist.unshift(h); if(hist.length>6)hist.pop();
+    document.getElementById("historial").innerHTML=hist.map(e=>`<li>${e}</li>`).join("");
+  }
+}
+
+function rearme(){ rxCharacteristic.writeValue(new TextEncoder().encode("REARME")); }
+function lubOn(){ rxCharacteristic.writeValue(new TextEncoder().encode("LUB_ON")); }
+function lubOff(){ rxCharacteristic.writeValue(new TextEncoder().encode("LUB_OFF")); }
+</script>
+
+</body>
+</html>
